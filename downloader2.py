@@ -450,9 +450,11 @@ def start_colab_dl(dl_text, hf_token, civitai_token, req, zip_pwd, upload_to):
             
             download_success = False
             is_skipped = False
+            attempt_errors = []   # (token index, reason) for every failed attempt
             for attempt, current_token in enumerate(tokens_to_try, 1):
                 test_url = url
-                if is_civitai and current_token and "token=" not in test_url:
+                if is_civitai and current_token:
+                    test_url = re.sub(r'([?&])token=[^&]*&?', r'\1', test_url).rstrip('?&')
                     test_url += f"{'&' if '?' in test_url else '?'}token={current_token}"
 
                 auth = f"Bearer {current_token}" if is_hf and current_token else ""
@@ -463,11 +465,7 @@ def start_colab_dl(dl_text, hf_token, civitai_token, req, zip_pwd, upload_to):
                 fn, furl, err_msg = get_info(test_url, h)
                 
                 if not fn:
-                    # Only show error if we've exhausted all token attempts
-                    if attempt == len(tokens_to_try):
-                        try_name = url.split('/')[-1][:20]
-                        ui.add_history(try_name, "error")
-                        ui.add_error(try_name, f"Fetch Error: {err_msg}")
+                    attempt_errors.append((attempt, f"Fetch Error: {err_msg}"))
                     continue
 
                 file_path = os.path.join(folder, fn)
@@ -601,11 +599,9 @@ def start_colab_dl(dl_text, hf_token, civitai_token, req, zip_pwd, upload_to):
                             download_success = True
                             break
                         else:
-                            if attempt == len(tokens_to_try):
-                                ui.add_error(fn, "Aria2c Download failed", p.returncode)
+                            attempt_errors.append((attempt, f"Download failed (aria2c exit {p.returncode})"))
                     except Exception as e:
-                        if attempt == len(tokens_to_try):
-                            ui.add_error(fn, f"System error: {str(e)}")
+                        attempt_errors.append((attempt, f"System error: {str(e)}"))
             
             # ZIP Extraction Logic
             if download_success and fn and fn.lower().endswith('.zip'):
@@ -705,8 +701,11 @@ def start_colab_dl(dl_text, hf_token, civitai_token, req, zip_pwd, upload_to):
                 try_name = url.split('/')[-1][:20]
                 if try_name not in [h[0] for h in ui.history]:
                     ui.add_history(try_name, "error")
-                    if len(tokens_to_try) > 1:
-                        ui.add_error(try_name, "All provided tokens failed for this file.")
+                if len(tokens_to_try) > 1:
+                    for a, reason in attempt_errors:
+                        ui.add_error(try_name, f"Token {a}/{len(tokens_to_try)}: {reason}")
+                elif attempt_errors:
+                    ui.add_error(try_name, attempt_errors[-1][1])
 
     ui.finish()
 
